@@ -1,0 +1,4 @@
+bless>=0.2.0
+paho-mqtt==1.6.1
+hidapi>=0.14.0
+debugpy==1.8.0
