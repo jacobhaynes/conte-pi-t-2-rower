@@ -71,20 +71,25 @@ if [ ! -f /etc/udev/rules.d/99-concept2.rules ]; then
     sudo udevadm trigger
 fi
 
-# 4.5. Check USB Timeout Fix (dwc_otg kernel parameter)
-CMDLINE_FILE=""
-if [ -f /boot/firmware/cmdline.txt ]; then
-    CMDLINE_FILE="/boot/firmware/cmdline.txt"
-elif [ -f /boot/cmdline.txt ]; then
-    CMDLINE_FILE="/boot/cmdline.txt"
-fi
-
-if [ -n "$CMDLINE_FILE" ] && ! grep -q "dwc_otg.fiq_split_enable=0" "$CMDLINE_FILE"; then
-    echo ""
-    echo "!!! WARNING: USB Timeout Fix NOT Applied !!!"
-    echo "Run: chmod +x scripts/fix_usb_timeout.sh && ./scripts/fix_usb_timeout.sh"
-    echo "Then reboot the Pi."
-    echo ""
+# 4.5. Check/Apply USB Timeout Fix
+echo "Checking USB Timeout Fix..."
+chmod +x scripts/fix_usb_timeout.sh
+if ! ./scripts/fix_usb_timeout.sh --check; then
+    echo "USB Timeout Fix NOT detected. Applying automatically..."
+    if sudo ./scripts/fix_usb_timeout.sh --apply; then
+        echo ""
+        echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+        echo "!!! USB TIMEOUT FIX APPLIED                                  !!!"
+        echo "!!! PLEASE REBOOT YOUR PI FOR CHANGES TO TAKE EFFECT         !!!"
+        echo "!!! Run: sudo reboot                                         !!!"
+        echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+        echo ""
+        sleep 3
+    else
+        echo "ERROR: Failed to apply USB timeout fix."
+    fi
+else
+    echo "USB Timeout Fix: OK"
 fi
 
 # 5. Force Unbind USBHID (The Nuclear Option)

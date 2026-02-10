@@ -1,6 +1,7 @@
 FROM python:3.11-slim-bookworm
 
 # Install system dependencies for USB and Bluetooth
+# bluez and libusb are critical for pyrow and bless
 RUN apt-get update && apt-get install -y \
     libusb-1.0-0 \
     libusb-1.0-0-dev \
@@ -8,6 +9,7 @@ RUN apt-get update && apt-get install -y \
     bluez \
     libglib2.0-dev \
     git \
+    udev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -19,6 +21,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy source code
 COPY src/ ./src/
 
+# Copy scripts for easy access
+COPY scripts/ ./scripts/
+
 # Run the application
-# We use python -u for unbuffered output to see logs in Docker
 CMD ["python", "-u", "src/main.py"]

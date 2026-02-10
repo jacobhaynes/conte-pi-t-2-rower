@@ -59,6 +59,25 @@ async def main():
     mqtt_port = int(os.getenv("MQTT_PORT", 1883))
     mqtt_topic = os.getenv("MQTT_TOPIC", "rower/metrics")
     control_topic = os.getenv("MQTT_CONTROL_TOPIC", "rower/control")
+
+    # Check for USB Timeout Fix (Raspberry Pi Specific)
+    if sys.platform.startswith('linux'):
+        try:
+            with open('/proc/cmdline', 'r') as f:
+                cmdline = f.read()
+                if 'dwc_otg.fiq_split_enable=0' not in cmdline:
+                    # Only warn if likely on a Pi (look for other pi-specific existing flags or just warn generally on linux arm)
+                    # For now, just warn. It's safe to warn if missing.
+                    logger.warning("----------------------------------------------------------------")
+                    logger.warning("USB TIMEOUT FIX NOT DETECTED!")
+                    logger.warning("The kernel parameter 'dwc_otg.fiq_split_enable=0' is missing.")
+                    logger.warning("This may cause USB disconnects with the Concept 2 PM3.")
+                    logger.warning("Please run './scripts/fix_usb_timeout.sh' on the HOST Pi and reboot.")
+                    logger.warning("----------------------------------------------------------------")
+                else:
+                    logger.debug("USB Timeout fix detected (dwc_otg.fiq_split_enable=0 is present).")
+        except Exception as e:
+            logger.debug(f"Could not check /proc/cmdline: {e}")
     
     # Initialize Core Components
     pm3 = PM3Driver()

@@ -2,6 +2,9 @@
 
 # Source common configuration
 source "$(dirname "$0")/common.sh"
+
+# Ensure we have target config
+ensure_pi_config
 SSH_OPTS="-S $SSH_SOCKET"
 if [ ! -S "$SSH_SOCKET" ]; then
     # Socket doesn't exist, try connecting normally without socket
