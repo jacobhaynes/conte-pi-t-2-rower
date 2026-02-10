@@ -25,4 +25,6 @@ COPY src/ ./src/
 COPY scripts/ ./scripts/
 
 # Run the application
-CMD ["python", "-u", "src/main.py"]
+# Run the application via the entrypoint script
+RUN chmod +x scripts/entrypoint.sh
+ENTRYPOINT ["./scripts/entrypoint.sh"]

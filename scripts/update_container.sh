@@ -59,6 +59,7 @@ docker run -d \
   --network host \
   --privileged \
   -v /var/run/dbus:/var/run/dbus \
+  -v /var/lib/bluetooth:/var/lib/bluetooth \
   -v /dev/bus/usb:/dev/bus/usb \
   -e MQTT_BROKER="localhost" \
   $IMAGE_NAME
