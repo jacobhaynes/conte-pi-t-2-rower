@@ -54,11 +54,11 @@ class PM3Driver:
             logger.warning("PM3 disconnected! Resetting state...")
             self.close()
             self.last_connect_attempt = time.time() # Delay reconnection slightly
-            return None
+            return {}
 
         if not self.connected:
             if not self.connect():
-                return None
+                return {}
 
         # Build command to get all needed metrics
         metrics = {}

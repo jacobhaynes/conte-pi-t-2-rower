@@ -110,7 +110,7 @@ echo "Skipping USBHID unbind (Required for hidapi/hidraw)"
 
 # 7. Install Python Deps
 echo "Installing dependencies..."
-sudo ./venv/bin/pip install -r requirements.txt
+./venv/bin/pip install -r requirements.txt
 
 # 8. Run App
 echo "Starting Application..."
@@ -120,4 +120,4 @@ echo "Starting Application..."
 # Debugging Mode Enabled
 # Add --fake to use simulated rowing data (for BLE testing without rower)
 # Add --mode rsc|ftms|dual to select BLE service (default: rsc for Zwift)
-sudo ./venv/bin/python3 -u src/main.py --verbose --fake
+sudo ./venv/bin/python3 -u src/main.py --verbose

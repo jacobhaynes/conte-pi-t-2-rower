@@ -8,6 +8,7 @@ import time
 import math
 import random
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 from pm3_driver import PM3Driver
 from mqtt_client import MQTTClient
@@ -48,13 +49,7 @@ async def main():
         logger.debug("Verbose Mode Enabled")
     elif args.quiet:
         pass
-        # logger.setLevel(logging.WARNING) # Only show warnings/errors
-        # logging.getLogger('pm3_driver').setLevel(logging.WARNING)
-        # logging.getLogger('pyrow_hidapi').setLevel(logging.WARNING)
     else:
-        # Suppress noisy library logs if not verbose
-        # logging.getLogger('pm3_driver').setLevel(logging.INFO)
-        # logging.getLogger('pyrow_hidapi').setLevel(logging.INFO)
         pass
 
     logger.info("Starting Concept 2 Rower Bridge")
@@ -71,21 +66,15 @@ async def main():
     ble = BLEService(mode=args.mode)
 
     # Start Services
-    # mqtt.start() 
-    # await ble.start() 
-    # TODO: Re-enable these once verified or if user needs them. 
-    # For now, keeping them commented to focus on console output stability as requested.
-    # Actually, better to enable them so it's a full fix.
-    
     try:
         mqtt.start()
-    except:
-        logger.warning("MQTT Failed to start (is broker running?)")
+    except Exception as e:
+        logger.warning(f"MQTT Failed to start (is broker running?): {e}")
         
     try:
         await ble.start()
-    except:
-        logger.warning("BLE Failed to start")
+    except Exception as e:
+        logger.warning(f"BLE Failed to start: {e}")
 
     stop_event = asyncio.Event()
 
@@ -136,9 +125,13 @@ async def main():
     fake_dist = 0.0
     fake_tick = 0
     
+    # Create a thread pool for blocking PM3 calls
+    executor = ThreadPoolExecutor(max_workers=1)
+
     try:
         while not stop_event.is_set():
             # 1. Update / Poll PM3 (or generate fake data)
+            metrics = {}
             if args.fake:
                 fake_tick += 1
                 # Simulate varying pace (100-140 sec/500m = ~1:40-2:20)
@@ -157,7 +150,8 @@ async def main():
                     'hr': 0,
                 }
             else:
-                metrics = pm3.update()
+                # Run blocking PM3 update in thread pool
+                metrics = await loop.run_in_executor(executor, pm3.update)
             
             if metrics:
                 # Format for display
@@ -187,19 +181,21 @@ async def main():
                 # 2. Publish (Optional)
                 try:
                     mqtt.publish(metrics)
-                except: pass
+                except Exception as e:
+                    logger.debug(f"MQTT Publish failed: {e}")
                 
                 # 3. BLE Update (Optional)
                 try:
                     ble.update_rower_data(metrics)
-                except:
+                except Exception as e:
                     # In verbose mode, log detailed BLE errors
                     if args.verbose:
                          logger.exception("BLE Update Failed")
-                    pass
+                    else:
+                         logger.debug(f"BLE Update Failed: {e}")
             else:
                  if not args.quiet:
-                     if args.fake or not pm3.connected:
+                     if args.fake or (not args.fake and not pm3.connected):
                          print(f"\r... Searching for PM3 ... ", end="", flush=True)
                      else:
                          # Connected but no metrics (read timeout or processing)
@@ -216,10 +212,17 @@ async def main():
         print("\n") # Newline after rewrite
         logger.info("Shutting down services...")
         if mqtt: mqtt.stop()
-        if pm3: pm3.close()
+        if pm3: 
+            # Run blocking close in executor if needed, but close() should be fast or we can just call it
+            # since we are shutting down. Better safe than sorry? 
+            # pm3.close() is likely fast enough.
+            pm3.close()
+        
+        executor.shutdown(wait=False)
+        
         try:
              if ble: await ble.stop()
-        except: pass
+        except Exception: pass
         logger.info("Shutdown complete.")
 
 if __name__ == "__main__":

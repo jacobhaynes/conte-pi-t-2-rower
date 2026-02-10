@@ -1,8 +1,15 @@
-import hid
-import time
 import logging
+import time
 import csafe
 import datetime
+
+try:
+    import hid
+except ImportError:
+    hid = None
+    # We can't use logger yet as it's not set up, just print to stderr or rely on module level logger later
+    # But we can import logging first.
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +129,9 @@ def find():
     """
     logger.info("Scanning for Concept2 devices via HIDAPI...")
     try:
+        if not hid:
+            logger.warning("hid module not available. Cannot scan for devices.")
+            return None
         devices = hid.enumerate()
         c2_candidates = [d for d in devices if d.get('vendor_id') == VENDOR_ID]
         
