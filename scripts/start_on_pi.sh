@@ -12,10 +12,56 @@ source venv/bin/activate
 echo "Cleaning up old processes..."
 sudo pkill -f "src/main.py" || true
 
-# 3. Bluetooth Reset
-echo "Resetting Bluetooth..."
-sudo systemctl restart bluetooth
+# 3. Bluetooth Configuration (Fix Pairing Loop)
+echo "Configuring Bluetooth..."
+# Ensure Privacy is OFF (Static Address) and JustWorks is enabled
+BT_RESTART_NEEDED=false
+
+if [ -f /etc/bluetooth/main.conf ]; then
+    # Check if Privacy is already off
+    if grep -q "Privacy = off" /etc/bluetooth/main.conf; then
+        echo "Bluetooth Privacy is already OFF (Good)."
+    else
+        echo "Disabling Bluetooth Privacy (Enforcing Static Address)..."
+        # Backup
+        if [ ! -f /etc/bluetooth/main.conf.bak ]; then
+             sudo cp /etc/bluetooth/main.conf.bak /etc/bluetooth/main.conf.bak || true
+        fi
+        # Force Privacy = off
+        # Uncomment line if commented
+        sudo sed -i 's/#Privacy = off/Privacy = off/' /etc/bluetooth/main.conf
+        # Change on to off
+        sudo sed -i 's/Privacy = on/Privacy = off/' /etc/bluetooth/main.conf
+        BT_RESTART_NEEDED=true
+    fi
+fi
+
+# Only restart bluetooth if we changed config, to avoid resetting connection unnecessarily
+if [ "$BT_RESTART_NEEDED" = true ]; then
+    echo "Restarting Bluetooth to apply config..."
+    sudo systemctl restart bluetooth
+else
+    echo "Bluetooth config up to date. Skipping restart."
+fi
+
 sudo rfkill unblock bluetooth
+
+# 3.1 (Removed) Address Reset skipped to avoid instability
+
+# 3.2 (Removed) Key Wiping skipped to allow persistent pairing
+
+# Restart bluetooth service to ensure clean state
+# sudo systemctl restart bluetooth
+
+# Disable Pairable mode - we only broadcast, never need pairing
+echo "Disabling Bluetooth Pairable mode..."
+sudo bluetoothctl pairable off 2>/dev/null || true
+sudo bluetoothctl discoverable on 2>/dev/null || true
+
+# Log the current Address for debugging
+echo "Current Bluetooth Address:"
+hcitool dev | grep -v "Devices" || echo "hcitool not found"
+bluetoothctl show | grep "Address" || echo "bluetoothctl address not found"
 
 # 4. Udev Rules Config
 if [ ! -f /etc/udev/rules.d/99-concept2.rules ]; then
@@ -57,10 +103,10 @@ fi
 echo "Skipping USBHID unbind (Required for hidapi/hidraw)"
 
 # 6. Install System Dependencies (for BLE)
-echo "Installing system dependencies..."
+# echo "Installing system dependencies..."
 # Use -y to assume yes, and update first
-sudo apt-get update
-sudo apt-get install -y python3-dev libdbus-1-dev libglib2.0-dev bluez
+# sudo apt-get update
+# sudo apt-get install -y python3-dev libdbus-1-dev libglib2.0-dev bluez
 
 # 7. Install Python Deps
 echo "Installing dependencies..."
@@ -70,4 +116,8 @@ sudo ./venv/bin/pip install -r requirements.txt
 echo "Starting Application..."
 # Run with unbuffered output (-u) to see logs instantly
 # Use --quiet to suppress dashboard output (log spam) in production
-sudo ./venv/bin/python3 -u src/main.py --quiet
+# sudo ./venv/bin/python3 -u src/main.py --quiet
+# Debugging Mode Enabled
+# Add --fake to use simulated rowing data (for BLE testing without rower)
+# Add --mode rsc|ftms|dual to select BLE service (default: rsc for Zwift)
+sudo ./venv/bin/python3 -u src/main.py --verbose --fake

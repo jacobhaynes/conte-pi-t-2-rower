@@ -21,21 +21,20 @@ except ImportError:
 # UUIDs
 FTMS_SERVICE_UUID = "00001826-0000-1000-8000-00805f9b34fb"
 ROWER_DATA_UUID = "00002AD1-0000-1000-8000-00805f9b34fb"
-# Fitness Machine Control Point (Mandatory for some, optional for others, usually needed for Zwift to see it as controllable)
 CONTROL_POINT_UUID = "00002AD9-0000-1000-8000-00805f9b34fb"
+
+# Runner Mode UUIDs (Running Speed and Cadence)
+RSC_SERVICE_UUID = "00001814-0000-1000-8000-00805f9b34fb"
+RSC_MEASUREMENT_UUID = "00002A53-0000-1000-8000-00805f9b34fb"
 
 class BaseBLEService:
     def _build_rower_data(self, metrics):
         # Flags (16 bits)
-        # Bit 0: More Data (0)
-        # Bit 2: Total Distance Present (1)
-        # Bit 3: Instantaneous Pace Present (1)
-        # Bit 4: Average Pace Present (0)
-        # Bit 5: Instantaneous Power Present (1)
-        # Bit 6: Average Power Present (0)
-        # Bit 7: Resistance Level Present (0)
-        # Bit 8: Exp Energy Present (0)
-        # Bit 9: Heart Rate Present (1)
+        # Bit 1: SPM Present
+        # Bit 2: Total Distance Present
+        # Bit 3: Instantaneous Pace Present
+        # Bit 5: Instantaneous Power Present
+        # Bit 9: Heart Rate Present
         
         flags = 0x0000
         payload = bytearray()
@@ -69,42 +68,87 @@ class BaseBLEService:
         # Prepend flags
         return struct.pack("<H", flags) + payload
 
+    def _build_runner_data(self, metrics):
+        """Builder for RSC Measurement (0x2A53)"""
+        # Flags (8 bits)
+        # Bit 0: Instantaneous Stride Length Present (0)
+        # Bit 1: Total Distance Present (1)
+        # Bit 2: Status (0=Running)
+        
+        flags = 0x02 # Distance Present
+        payload = bytearray()
+        
+        # 1. Instantaneous Speed (UINT16, Unit: m/s * 256)
+        # Pace is seconds/500m -> Speed (m/s) = 500 / Pace
+        speed_mps = 0
+        if 'pace' in metrics and metrics['pace'] > 0:
+            speed_mps = 500.0 / float(metrics['pace'])
+            logger.debug(f"RSC Speed: Pace={metrics['pace']}s/500m -> {speed_mps:.2f} m/s")
+        
+        speed_encoded = int(speed_mps * 256)
+        payload += struct.pack("<H", speed_encoded)
+        
+        # 2. Instantaneous Cadence (UINT8, Unit: RPM/SPM)
+        cadence = int(metrics.get('spm', 0))
+        payload += struct.pack("<B", cadence)
+        
+        # 3. Instantaneous Stride Length
+        # Zwift might strictly require this if flag bit 0 is set (it's not).
+        
+        # 4. Total Distance (UINT32, Unit: m * 10)
+        dist_m = int(metrics.get('distance', 0))
+        dist_encoded = dist_m * 10
+        payload += struct.pack("<I", dist_encoded)
+        
+        packet = struct.pack("<B", flags) + payload
+        logger.debug(f"RSC Packet ({len(packet)} bytes): {[hex(x) for x in packet]}")
+        return packet
+
 if BLE_AVAILABLE:
     class BLEService(BaseBLEService):
-        def __init__(self):
+        def __init__(self, mode='rsc'):
             self.server = None
+            self.mode = mode  # 'rsc', 'ftms', or 'dual'
             self.notification_queue = asyncio.Queue()
 
         async def start(self):
-            logger.info("Starting BLE Service...")
+            logger.info(f"Starting BLE Service (mode={self.mode})...")
             try:
-                # Initialize Bless Server
-                self.server = BlessServer(name="Concept2 Rower")
+                self.server = BlessServer(name="Concept2 Run")
                 
-                # Create Service
-                await self.server.add_new_service(FTMS_SERVICE_UUID)
+                # FTMS Rower Service (for rowing apps like ErgData)
+                if self.mode in ('ftms', 'dual'):
+                    await self.server.add_new_service(FTMS_SERVICE_UUID)
+                    await self.server.add_new_characteristic(
+                        FTMS_SERVICE_UUID,
+                        ROWER_DATA_UUID,
+                        GATTCharacteristicProperties.notify,
+                        None,
+                        GATTAttributePermissions.readable
+                    )
+                    logger.info("  Added FTMS Rower service")
                 
-                # Create Rower Data Characteristic (Notify)
-                await self.server.add_new_characteristic(
-                    FTMS_SERVICE_UUID,
-                    ROWER_DATA_UUID,
-                    GATTCharacteristicProperties.notify,
-                    None, # Value
-                    GATTAttributePermissions.readable # Permissions
-                )
+                # RSC Runner Service (for Zwift running)
+                if self.mode in ('rsc', 'dual'):
+                    await self.server.add_new_service(RSC_SERVICE_UUID)
+                    await self.server.add_new_characteristic(
+                        RSC_SERVICE_UUID,
+                        "00002A54-0000-1000-8000-00805f9b34fb",
+                        GATTCharacteristicProperties.read,
+                        bytearray([0x02, 0x00]),
+                        GATTAttributePermissions.readable
+                    )
+                    await self.server.add_new_characteristic(
+                        RSC_SERVICE_UUID,
+                        RSC_MEASUREMENT_UUID,
+                        GATTCharacteristicProperties.notify,
+                        None,
+                        GATTAttributePermissions.readable
+                    )
+                    logger.info("  Added RSC Runner service")
                 
-                # Create Control Point Characteristic (Write/Indicate)
-                await self.server.add_new_characteristic(
-                    FTMS_SERVICE_UUID,
-                    CONTROL_POINT_UUID,
-                    GATTCharacteristicProperties.write | GATTCharacteristicProperties.indicate,
-                    None, # Value
-                    GATTAttributePermissions.writeable # Permissions
-                )
-                
-                # Start Advertising
                 await self.server.start()
-                logger.info("BLE Advertising Started.")
+                logger.info(f"BLE Advertising Started (mode={self.mode}).")
                 
             except Exception as e:
                 logger.error(f"Failed to start BLE: {e}")
@@ -113,19 +157,36 @@ if BLE_AVAILABLE:
             if self.server:
                 await self.server.stop()
 
-        def update_rower_data(self, data: bytes):
-            """
-            Updates the value and notifies subscribers.
-            """
-            if self.server:
-                # For Bless:
-                self.server.get_characteristic(ROWER_DATA_UUID).value = data
-                self.server.update_value(FTMS_SERVICE_UUID, ROWER_DATA_UUID)
+        def update_rower_data(self, metrics: dict):
+            if not self.server:
+                return
+
+            # FTMS Rower (rowing apps)
+            if self.mode in ('ftms', 'dual'):
+                try:
+                    r_data = self._build_rower_data(metrics)
+                    char = self.server.get_characteristic(ROWER_DATA_UUID)
+                    if char:
+                        char.value = r_data
+                        self.server.update_value(FTMS_SERVICE_UUID, ROWER_DATA_UUID)
+                except Exception as e:
+                    logger.debug(f"Failed to update Rower Data: {e}")
+
+            # RSC Runner (Zwift)
+            if self.mode in ('rsc', 'dual'):
+                try:
+                    run_data = self._build_runner_data(metrics)
+                    char = self.server.get_characteristic(RSC_MEASUREMENT_UUID)
+                    if char:
+                        char.value = run_data
+                        self.server.update_value(RSC_SERVICE_UUID, RSC_MEASUREMENT_UUID)
+                except Exception as e:
+                    logger.debug(f"Failed to update Runner Data: {e}")
 
 else:
     class BLEService(BaseBLEService):
         def __init__(self):
-            self.server = None # Compatible attribute
+            self.server = None
             logger.warning("BLE Service initialized in DUMMY mode (no dependencies)")
             
         async def start(self):
@@ -134,5 +195,5 @@ else:
         async def stop(self):
             logger.info("BLE Service STOP (Dummy)")
             
-        def update_rower_data(self, data: bytes):
+        def update_rower_data(self, metrics: dict):
             pass
