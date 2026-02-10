@@ -7,6 +7,7 @@ import argparse
 import time
 import math
 import random
+import json
 
 from pm3_driver import PM3Driver
 from mqtt_client import MQTTClient
@@ -62,10 +63,11 @@ async def main():
     mqtt_broker = os.getenv("MQTT_BROKER", "localhost")
     mqtt_port = int(os.getenv("MQTT_PORT", 1883))
     mqtt_topic = os.getenv("MQTT_TOPIC", "rower/metrics")
+    control_topic = os.getenv("MQTT_CONTROL_TOPIC", "rower/control")
     
     # Initialize Core Components
     pm3 = PM3Driver()
-    mqtt = MQTTClient(broker=mqtt_broker, port=mqtt_port, topic=mqtt_topic)
+    mqtt = MQTTClient(broker=mqtt_broker, port=mqtt_port, topic=mqtt_topic, control_topic=control_topic)
     ble = BLEService(mode=args.mode)
 
     # Start Services
@@ -94,6 +96,37 @@ async def main():
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, signal_handler)
+
+    # Mode Switch Callback
+    def on_mode_switch(payload):
+        try:
+            data = json.loads(payload)
+            raw_mode = data.get("mode", "").lower()
+            
+            # Map user-friendly names to internal modes
+            mode_map = {
+                'row': 'ftms',
+                'run': 'rsc',
+                'both': 'dual',
+                'ftms': 'ftms',
+                'rsc': 'rsc',
+                'dual': 'dual'
+            }
+            
+            new_mode = mode_map.get(raw_mode)
+            
+            if new_mode:
+                logger.info(f"Received switch mode command: {raw_mode} -> {new_mode}")
+                # Schedule the async restart on the main loop
+                asyncio.run_coroutine_threadsafe(ble.restart(new_mode), loop)
+            else:
+                logger.warning(f"Invalid mode received: {raw_mode}")
+        except json.JSONDecodeError:
+            logger.error("Invalid JSON in control message")
+        except Exception as e:
+            logger.error(f"Error handling mode switch: {e}")
+
+    mqtt.set_callback(on_mode_switch)
 
     if args.fake:
         logger.info("FAKE MODE: Generating simulated rowing data")

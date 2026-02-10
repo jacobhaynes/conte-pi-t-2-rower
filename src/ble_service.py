@@ -156,6 +156,20 @@ if BLE_AVAILABLE:
         async def stop(self):
             if self.server:
                 await self.server.stop()
+                self.server = None # Clear server reference
+
+        async def restart(self, new_mode):
+            """Restarts the BLE service with a new mode."""
+            if new_mode == self.mode:
+                logger.info(f"BLE Service already in mode {new_mode}, ignoring restart.")
+                return
+
+            logger.info(f"Restarting BLE Service to change mode: {self.mode} -> {new_mode}")
+            await self.stop()
+            self.mode = new_mode
+            # Short delay to ensure clean cleanup
+            await asyncio.sleep(1)
+            await self.start()
 
         def update_rower_data(self, metrics: dict):
             if not self.server:
