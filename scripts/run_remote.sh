@@ -21,7 +21,7 @@ echo "Running on ${PI_USER}@${PI_HOST}..."
 REMOTE_CMD="
     cd ${REMOTE_DIR} && \
     chmod +x scripts/start_on_pi.sh && \
-    ./scripts/start_on_pi.sh
+    ./scripts/start_on_pi.sh $@
 "
 
 ssh $SSH_OPTS -t "${PI_USER}@${PI_HOST}" "$REMOTE_CMD"

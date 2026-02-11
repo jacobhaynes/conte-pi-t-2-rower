@@ -26,6 +26,7 @@ CONTROL_POINT_UUID = "00002AD9-0000-1000-8000-00805f9b34fb"
 # Runner Mode UUIDs (Running Speed and Cadence)
 RSC_SERVICE_UUID = "00001814-0000-1000-8000-00805f9b34fb"
 RSC_MEASUREMENT_UUID = "00002A53-0000-1000-8000-00805f9b34fb"
+RSC_FEATURE_UUID = "00002A54-0000-1000-8000-00805f9b34fb"
 
 class BaseBLEService:
     def _build_rower_data(self, metrics):
@@ -109,7 +110,7 @@ if BLE_AVAILABLE:
         def __init__(self, mode='rsc'):
             self.server = None
             self.mode = mode  # 'rsc', 'ftms', or 'dual'
-            self.notification_queue = asyncio.Queue()
+
 
         async def start(self):
             logger.info(f"Starting BLE Service (mode={self.mode})...")
@@ -133,7 +134,7 @@ if BLE_AVAILABLE:
                     await self.server.add_new_service(RSC_SERVICE_UUID)
                     await self.server.add_new_characteristic(
                         RSC_SERVICE_UUID,
-                        "00002A54-0000-1000-8000-00805f9b34fb",
+                        RSC_FEATURE_UUID,
                         GATTCharacteristicProperties.read,
                         bytearray([0x02, 0x00]),
                         GATTAttributePermissions.readable
@@ -154,9 +155,11 @@ if BLE_AVAILABLE:
                 logger.error(f"Failed to start BLE: {e}")
 
         async def stop(self):
+            logger.info("BLE Service Stopping...")
             if self.server:
                 await self.server.stop()
                 self.server = None # Clear server reference
+            logger.info("BLE Service Stopped.")
 
         async def restart(self, new_mode):
             """Restarts the BLE service with a new mode."""
@@ -183,8 +186,10 @@ if BLE_AVAILABLE:
                     if char:
                         char.value = r_data
                         self.server.update_value(FTMS_SERVICE_UUID, ROWER_DATA_UUID)
+                    else:
+                        logger.warning(f"BLE Error: Rower Data Characteristic {ROWER_DATA_UUID} not found!")
                 except Exception as e:
-                    logger.debug(f"Failed to update Rower Data: {e}")
+                    logger.warning(f"Failed to update Rower Data: {e}")
 
             # RSC Runner (Zwift)
             if self.mode in ('rsc', 'dual'):
@@ -193,14 +198,18 @@ if BLE_AVAILABLE:
                     char = self.server.get_characteristic(RSC_MEASUREMENT_UUID)
                     if char:
                         char.value = run_data
-                        self.server.update_value(RSC_SERVICE_UUID, RSC_MEASUREMENT_UUID)
+                        if not self.server.update_value(RSC_SERVICE_UUID, RSC_MEASUREMENT_UUID):
+                            logger.warning(f"BLE notification failed for {RSC_MEASUREMENT_UUID}")
+                    else:
+                        logger.warning(f"BLE Error: RSC Characteristic {RSC_MEASUREMENT_UUID} not found!")
                 except Exception as e:
-                    logger.debug(f"Failed to update Runner Data: {e}")
+                    logger.warning(f"Failed to update Runner Data: {e}")
 
 else:
     class BLEService(BaseBLEService):
-        def __init__(self):
+        def __init__(self, mode='rsc'):
             self.server = None
+            self.mode = mode
             logger.warning("BLE Service initialized in DUMMY mode (no dependencies)")
             
         async def start(self):
@@ -208,6 +217,10 @@ else:
             
         async def stop(self):
             logger.info("BLE Service STOP (Dummy)")
-            
+
+        async def restart(self, new_mode):
+            logger.info(f"BLE Service RESTART (Dummy) -> {new_mode}")
+            self.mode = new_mode
+
         def update_rower_data(self, metrics: dict):
             pass

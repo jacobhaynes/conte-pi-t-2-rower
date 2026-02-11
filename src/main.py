@@ -40,17 +40,11 @@ async def main():
                         help="BLE mode: rsc (Zwift running), ftms (rowing apps), dual (both). Default: rsc")
     args = parser.parse_args()
 
-    # FORCE DEBUG for diagnosis
-    logger.setLevel(logging.DEBUG)
-    logging.getLogger('pm3_driver').setLevel(logging.DEBUG)
-    logging.getLogger('pyrow_hidapi').setLevel(logging.DEBUG)
-    
     if args.verbose:
+        logger.setLevel(logging.DEBUG)
+        logging.getLogger('pm3_driver').setLevel(logging.DEBUG)
+        logging.getLogger('pyrow_hidapi').setLevel(logging.DEBUG)
         logger.debug("Verbose Mode Enabled")
-    elif args.quiet:
-        pass
-    else:
-        pass
 
     logger.info("Starting Concept 2 Rower Bridge")
 
@@ -207,11 +201,7 @@ async def main():
                 try:
                     ble.update_rower_data(metrics)
                 except Exception as e:
-                    # In verbose mode, log detailed BLE errors
-                    if args.verbose:
-                         logger.exception("BLE Update Failed")
-                    else:
-                         logger.debug(f"BLE Update Failed: {e}")
+                     logger.warning(f"BLE Update Failed: {e}")
             else:
                  if not args.quiet:
                      if args.fake or (not args.fake and not pm3.connected):
@@ -219,6 +209,10 @@ async def main():
                      else:
                          # Connected but no metrics (read timeout or processing)
                          print(f"\r... Connected - Waiting for stroke data ...   ", end="", flush=True)
+
+            # Heartbeat Logging (every ~60s)
+            if int(time.time()) % 60 == 0:
+                logger.info(f"Heartbeat: MQTT={mqtt.connected}, PM3={pm3.connected}, BLE={ble.server is not None}")
 
             # Poll interval
             await asyncio.sleep(0.5) 
@@ -231,12 +225,7 @@ async def main():
         print("\n") # Newline after rewrite
         logger.info("Shutting down services...")
         if mqtt: mqtt.stop()
-        if pm3: 
-            # Run blocking close in executor if needed, but close() should be fast or we can just call it
-            # since we are shutting down. Better safe than sorry? 
-            # pm3.close() is likely fast enough.
-            pm3.close()
-        
+        if pm3: pm3.close()
         executor.shutdown(wait=False)
         
         try:

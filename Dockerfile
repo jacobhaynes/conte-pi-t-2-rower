@@ -24,7 +24,6 @@ COPY src/ ./src/
 # Copy scripts for easy access
 COPY scripts/ ./scripts/
 
-# Run the application
-# Run the application via the entrypoint script
+# Run the application via entrypoint
 RUN chmod +x scripts/entrypoint.sh
 ENTRYPOINT ["./scripts/entrypoint.sh"]

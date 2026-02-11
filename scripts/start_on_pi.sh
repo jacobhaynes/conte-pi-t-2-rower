@@ -12,8 +12,15 @@ source venv/bin/activate
 echo "Cleaning up old processes..."
 sudo pkill -f "src/main.py" || true
 
-# 3. Bluetooth Configuration (Fix Pairing Loop)
-# 3. Bluetooth Configuration & 8. Run App
+# Stop Docker container if running (to prevent conflict)
+if command -v docker &> /dev/null; then
+    if docker ps -q -f name=rower-bridge | grep -q .; then
+        echo "Stopping conflicting Docker container (rower-bridge)..."
+        docker stop rower-bridge || true
+    fi
+fi
+
+# 3. Bluetooth Configuration & Run App
 # We leverage the Docker entrypoint script for configuration and running
 # utilizing sudo to escalate privileges for Bluetooth setup.
 echo "Delegating to scripts/entrypoint.sh (with sudo)..."
