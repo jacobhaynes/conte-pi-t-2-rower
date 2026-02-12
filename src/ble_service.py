@@ -18,10 +18,11 @@ except ImportError:
     BLE_AVAILABLE = False
     logger.warning("BLE dependencies (bless/bleak) not found. BLE service disabled.")
 
-# UUIDs
+# FTMS Service UUIDs
 FTMS_SERVICE_UUID = "00001826-0000-1000-8000-00805f9b34fb"
-ROWER_DATA_UUID = "00002AD1-0000-1000-8000-00805f9b34fb"
-CONTROL_POINT_UUID = "00002AD9-0000-1000-8000-00805f9b34fb"
+INDOOR_BIKE_DATA_UUID = "00002ad2-0000-1000-8000-00805f9b34fb"
+ROWER_DATA_UUID = "00002ad1-0000-1000-8000-00805f9b34fb"
+FITNESS_MACHINE_FEATURE_UUID = "00002acc-0000-1000-8000-00805f9b34fb"
 
 # Runner Mode UUIDs (Running Speed and Cadence)
 RSC_SERVICE_UUID = "00001814-0000-1000-8000-00805f9b34fb"
@@ -95,9 +96,10 @@ class BaseBLEService:
         payload += struct.pack("<H", speed_encoded)
         
         # 2. Instantaneous Cadence (UINT8, Unit: RPM/SPM)
-        # Map Rowing SPM (20-40) to Running Cadence (120-240)
+        # Map Rowing SPM (20-40) to Running Cadence (60-120)
+        # Using x3 multiplier: 20->60 (Walk), 30->90 (jog), 37->111 (fast jog)
         row_spm = int(metrics.get('spm', 0))
-        run_cadence = row_spm * 6
+        run_cadence = row_spm * 3
         if run_cadence > 255: run_cadence = 255
         
         payload += struct.pack("<B", run_cadence)
@@ -116,6 +118,56 @@ class BaseBLEService:
              
         return packet
 
+    def _build_indoor_bike_data(self, metrics):
+        # Build FTMS Indoor Bike Data (0x2AD2)
+        # Flags (16-bit)
+        # Bit 0: More Data (0)
+        # Bit 1: Avg Speed Present (0)
+        # Bit 2: Inst Cadence Present (1)
+        # Bit 3: Avg Cadence Present (0)
+        # Bit 4: Total Distance Present (1)
+        # Bit 5: Resistance Level Present (0)
+        # Bit 6: Inst Power Present (1)
+        # ...
+        # Mask: 0x0054 (Cadence + Distance + Power)
+        # Speed is MANDATORY (always first).
+        
+        flags = 0x0054
+        payload = bytearray()
+        
+        # 1. Instant Speed (UINT16, Unit: 1/100 km/h)
+        speed_mps = 0
+        if 'pace' in metrics and metrics['pace'] > 0:
+            speed_mps = 500.0 / float(metrics['pace'])
+            
+        speed_kph = speed_mps * 3.6
+        speed_encoded = int(speed_kph * 100)
+        payload += struct.pack("<H", speed_encoded)
+        
+        # 2. Instant Cadence (UINT16, Unit: 1/min with 0.5 resolution)
+        # Row SPM is 1/min. FTMS wants 0.5 resolution.
+        # So value = SPM * 2.
+        row_spm = int(metrics.get('spm', 0))
+        cad_encoded = row_spm * 2
+        payload += struct.pack("<H", cad_encoded)
+        
+        # 3. Total Distance (UINT24, Unit: m)
+        dist_m = int(metrics.get('distance', 0))
+        # Pack as 3 bytes (Little Endian)
+        payload += struct.pack("<I", dist_m)[:3]
+        
+        # 4. Instant Power (SINT16, Unit: Watts)
+        watts = int(metrics.get('power', 0))
+        payload += struct.pack("<h", watts)
+        
+        packet = struct.pack("<H", flags) + payload
+        
+        # Debug
+        # if speed_encoded > 0:
+        #      logger.debug(f"TX FTMS: Speed={speed_kph:.2f}kph Cad={row_spm} Dist={dist_m}m Watts={watts}")
+             
+        return packet
+
 if BLE_AVAILABLE:
     class BLEService(BaseBLEService):
         def __init__(self, mode='rsc'):
@@ -126,19 +178,44 @@ if BLE_AVAILABLE:
         async def start(self):
             logger.info(f"Starting BLE Service (mode={self.mode})...")
             try:
-                self.server = BlessServer(name="Concept2 Run")
+                self.server = BlessServer(name="Concept2 Rower")
                 
-                # FTMS Rower Service (for rowing apps like ErgData)
-                if self.mode in ('ftms', 'dual'):
-                    await self.server.add_new_service(FTMS_SERVICE_UUID)
-                    await self.server.add_new_characteristic(
-                        FTMS_SERVICE_UUID,
-                        ROWER_DATA_UUID,
-                        GATTCharacteristicProperties.notify,
-                        None,
-                        GATTAttributePermissions.readable
-                    )
-                    logger.info("  Added FTMS Rower service")
+                # FTMS Service
+                await self.server.add_new_service(FTMS_SERVICE_UUID)
+                
+                # Indoor Bike Data Characteristic (Notify)
+                await self.server.add_new_characteristic(
+                    FTMS_SERVICE_UUID,
+                    INDOOR_BIKE_DATA_UUID,
+                    GATTCharacteristicProperties.notify,
+                    None,
+                    GATTAttributePermissions.readable
+                )
+                
+                # Fitness Machine Feature Characteristic (Read)
+                # Features: Cadence(Bit 1) | Distance(Bit 2) | Power(Bit 14)
+                # Value: (1<<1) | (1<<2) | (1<<14) = 16390 = 0x4006
+                # UINT32
+                features = 0x4006
+                await self.server.add_new_characteristic(
+                    FTMS_SERVICE_UUID,
+                    FITNESS_MACHINE_FEATURE_UUID,
+                    GATTCharacteristicProperties.read,
+                    struct.pack("<I", features),
+                    GATTAttributePermissions.readable
+                )
+                logger.info("  Added FTMS Indoor Bike service")
+                
+                # FTMS Rower Data Characteristic (Notify)
+                # Adds secondary profile for Rower-specific apps
+                await self.server.add_new_characteristic(
+                    FTMS_SERVICE_UUID,
+                    ROWER_DATA_UUID,
+                    GATTCharacteristicProperties.notify,
+                    None,
+                    GATTAttributePermissions.readable
+                )
+                logger.info("  Added FTMS Rower service")
                 
                 # RSC Runner Service (for Zwift running)
                 if self.mode in ('rsc', 'dual'):
@@ -188,33 +265,25 @@ if BLE_AVAILABLE:
         def update_rower_data(self, metrics: dict):
             if not self.server:
                 return
+            
+            # Debug log to verify new code path
+            # logger.debug("Updating FTMS Dual Data...")
 
-            # FTMS Rower (rowing apps)
-            if self.mode in ('ftms', 'dual'):
-                try:
-                    r_data = self._build_rower_data(metrics)
-                    char = self.server.get_characteristic(ROWER_DATA_UUID)
-                    if char:
-                        char.value = r_data
-                        self.server.update_value(FTMS_SERVICE_UUID, ROWER_DATA_UUID)
-                    else:
-                        logger.warning(f"BLE Error: Rower Data Characteristic {ROWER_DATA_UUID} not found!")
-                except Exception as e:
-                    logger.warning(f"Failed to update Rower Data: {e}")
-
-            # RSC Runner (Zwift)
-            if self.mode in ('rsc', 'dual'):
-                try:
-                    run_data = self._build_runner_data(metrics)
-                    char = self.server.get_characteristic(RSC_MEASUREMENT_UUID)
-                    if char:
-                        char.value = run_data
-                        if not self.server.update_value(RSC_SERVICE_UUID, RSC_MEASUREMENT_UUID):
-                            logger.warning(f"BLE notification failed for {RSC_MEASUREMENT_UUID}")
-                    else:
-                        logger.warning(f"BLE Error: RSC Characteristic {RSC_MEASUREMENT_UUID} not found!")
-                except Exception as e:
-                    logger.warning(f"Failed to update Runner Data: {e}")
+            # 1. Update Indoor Bike Data (0x2AD2) - For Zwift Cycling
+            bike_data = self._build_indoor_bike_data(metrics)
+            self.last_packet = bike_data 
+            
+            char_bike = self.server.get_characteristic(INDOOR_BIKE_DATA_UUID)
+            if char_bike:
+                char_bike.value = bike_data
+                self.server.update_value(FTMS_SERVICE_UUID, INDOOR_BIKE_DATA_UUID)
+                
+            # 2. Update Rower Data (0x2AD1) - For Kinomap/ErgData
+            rower_data = self._build_rower_data(metrics)
+            char_rower = self.server.get_characteristic(ROWER_DATA_UUID)
+            if char_rower:
+                char_rower.value = rower_data
+                self.server.update_value(FTMS_SERVICE_UUID, ROWER_DATA_UUID)
 
 else:
     class BLEService(BaseBLEService):

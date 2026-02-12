@@ -150,6 +150,8 @@ async def main():
 
     try:
         while not stop_event.is_set():
+            loop_start = time.time()
+            
             # 1. Update / Poll PM3 (or generate fake data)
             metrics = {}
             if args.fake:
@@ -202,7 +204,7 @@ async def main():
                 if delta_dist > 0:
                     last_move_time = curr_time
                     is_idle = False
-                elif (curr_time - last_move_time) > 2.0:
+                elif (curr_time - last_move_time) > 4.0:
                     is_idle = True
                 
                 # Force zero if idle
@@ -259,8 +261,10 @@ async def main():
             if int(time.time()) % 60 == 0:
                 logger.info(f"Heartbeat: MQTT={mqtt.connected}, PM3={pm3.connected}, BLE={ble.server is not None}")
 
-            # Poll interval
-            await asyncio.sleep(0.5) 
+            # Poll interval (target 4Hz, account for execution time to prevent drift)
+            elapsed = time.time() - loop_start
+            sleep_time = max(0.01, 0.25 - elapsed)
+            await asyncio.sleep(sleep_time) 
             
     except asyncio.CancelledError:
         pass
