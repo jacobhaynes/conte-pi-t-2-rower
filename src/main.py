@@ -137,6 +137,13 @@ async def main():
     
     fake_dist = 0.0
     fake_tick = 0
+
+    # Idle Detection & Cumulative Distance State
+    last_dist = 0
+    last_move_time = time.time()
+    is_idle = False
+    total_distance_m = 0
+    last_raw_dist = -1
     
     # Create a thread pool for blocking PM3 calls
     executor = ThreadPoolExecutor(max_workers=1)
@@ -165,13 +172,51 @@ async def main():
             else:
                 # Run blocking PM3 update in thread pool
                 metrics = await loop.run_in_executor(executor, pm3.update)
-            
+
             if metrics:
+                # --- Cumulative Distance Tracking ---
+                raw_dist = metrics.get('distance', 0)
+                
+                # Init last_raw_dist on first run
+                if last_raw_dist == -1:
+                    last_raw_dist = raw_dist
+                    total_distance_m = raw_dist # Start with current value
+                
+                delta_dist = raw_dist - last_raw_dist
+                if delta_dist < 0:
+                    # PM3 Reset (e.g. 218 -> 15)
+                    logger.info(f"PM3 Distance Reset detected ({last_raw_dist} -> {raw_dist}). Accumulating.")
+                    delta_dist = raw_dist # Treat all new distance as gain
+                
+                total_distance_m += delta_dist
+                last_raw_dist = raw_dist
+                
+                # Override metrics for consistent BLE reporting
+                metrics['distance'] = total_distance_m
+
+                # --- Idle Detection ---
+                # Use DELTA for idle detection (robust against resets)
+                curr_time = time.time()
+                
+                # If delta > 0, we are moving
+                if delta_dist > 0:
+                    last_move_time = curr_time
+                    is_idle = False
+                elif (curr_time - last_move_time) > 2.0:
+                    is_idle = True
+                
+                # Force zero if idle
+                if is_idle:
+                    metrics['pace'] = 0
+                    metrics['spm'] = 0
+                    metrics['power'] = 0
+                    # Keep HR and Distance as-is
+
                 # Format for display
                 pace = metrics.get('pace', 0)
                 watts = metrics.get('power', 0)
                 spm = metrics.get('spm', 0)
-                dist = metrics.get('distance', 0)
+                dist = metrics.get('distance', 0) # This is now TOTAL distance
                 hr = metrics.get('hr', 0)
                 
                 pace_str = format_pace(pace)

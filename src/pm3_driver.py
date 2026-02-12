@@ -145,6 +145,7 @@ class PM3Driver:
                     metrics['hr'] = val
                 elif cmd_id == csafe.CSAFE_GETPACE_CMD:
                     metrics['pace'] = val
+                    logger.debug(f"PM3 Raw Pace: {val}")
 
         except Exception as e:
             logger.error(f"Error fetching metrics: {e}")

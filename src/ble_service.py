@@ -76,7 +76,7 @@ class BaseBLEService:
         # Bit 1: Total Distance Present (1)
         # Bit 2: Status (0=Running)
         
-        flags = 0x02 # Distance Present
+        flags = 0x03 # Distance Present (Bit 1) + Stride Length Present (Bit 0)
         payload = bytearray()
         
         # 1. Instantaneous Speed (UINT16, Unit: m/s * 256)
@@ -84,17 +84,33 @@ class BaseBLEService:
         speed_mps = 0
         if 'pace' in metrics and metrics['pace'] > 0:
             speed_mps = 500.0 / float(metrics['pace'])
-            logger.debug(f"RSC Speed: Pace={metrics['pace']}s/500m -> {speed_mps:.2f} m/s")
+            
+            # Zwift Scaling Hack: It seems Zwift interprets the raw value as MPH 
+            # (or we need to boost it to match expectation). 
+            # 1 m/s = 2.237 mph.
+            speed_mps *= 2.23694
         
         speed_encoded = int(speed_mps * 256)
         payload += struct.pack("<H", speed_encoded)
         
         # 2. Instantaneous Cadence (UINT8, Unit: RPM/SPM)
-        cadence = int(metrics.get('spm', 0))
-        payload += struct.pack("<B", cadence)
+        # Map Rowing SPM (20-40) to Running Cadence (120-240)
+        row_spm = int(metrics.get('spm', 0))
+        run_cadence = row_spm * 6
+        if run_cadence > 255: run_cadence = 255
         
-        # 3. Instantaneous Stride Length
-        # Zwift might strictly require this if flag bit 0 is set (it's not).
+        payload += struct.pack("<B", run_cadence)
+        
+        # 3. Instantaneous Stride Length (UINT16, Unit: cm)
+        # Zwift seems to require this or Speed might be ignored.
+        # Speed = Stride * Cadence
+        stride_cm = 0
+        if run_cadence > 0:
+            steps_per_sec = run_cadence / 60.0
+            stride_m = speed_mps / steps_per_sec if steps_per_sec > 0 else 0
+            stride_cm = int(stride_m * 100)
+            
+        payload += struct.pack("<H", stride_cm)
         
         # 4. Total Distance (UINT32, Unit: m * 10)
         dist_m = int(metrics.get('distance', 0))
@@ -102,7 +118,11 @@ class BaseBLEService:
         payload += struct.pack("<I", dist_encoded)
         
         packet = struct.pack("<B", flags) + payload
-        logger.debug(f"RSC Packet ({len(packet)} bytes): {[hex(x) for x in packet]}")
+        
+        # Debug the exact values sent (only on verbose)
+        if speed_encoded > 0:
+             logger.debug(f"TX RSC: Speed={speed_mps:.2f}m/s Cad={run_cadence} Stride={stride_cm}cm Dist={dist_m}m")
+             
         return packet
 
 if BLE_AVAILABLE:
@@ -136,7 +156,7 @@ if BLE_AVAILABLE:
                         RSC_SERVICE_UUID,
                         RSC_FEATURE_UUID,
                         GATTCharacteristicProperties.read,
-                        bytearray([0x02, 0x00]),
+                        bytearray([0x03, 0x00]), # Support Stride Length (Bit 0) and Total Distance (Bit 1)
                         GATTAttributePermissions.readable
                     )
                     await self.server.add_new_characteristic(
