@@ -73,10 +73,11 @@ class BaseBLEService:
         """Builder for RSC Measurement (0x2A53)"""
         # Flags (8 bits)
         # Bit 0: Instantaneous Stride Length Present (0)
+        # Bit 0: Inst Stride Length Present (0)
         # Bit 1: Total Distance Present (1)
         # Bit 2: Status (0=Running)
         
-        flags = 0x03 # Distance Present (Bit 1) + Stride Length Present (Bit 0)
+        flags = 0x02 # Distance Present
         payload = bytearray()
         
         # 1. Instantaneous Speed (UINT16, Unit: m/s * 256)
@@ -101,16 +102,6 @@ class BaseBLEService:
         
         payload += struct.pack("<B", run_cadence)
         
-        # 3. Instantaneous Stride Length (UINT16, Unit: cm)
-        # Zwift seems to require this or Speed might be ignored.
-        # Speed = Stride * Cadence
-        stride_cm = 0
-        if run_cadence > 0:
-            steps_per_sec = run_cadence / 60.0
-            stride_m = speed_mps / steps_per_sec if steps_per_sec > 0 else 0
-            stride_cm = int(stride_m * 100)
-            
-        payload += struct.pack("<H", stride_cm)
         
         # 4. Total Distance (UINT32, Unit: m * 10)
         dist_m = int(metrics.get('distance', 0))
@@ -121,7 +112,7 @@ class BaseBLEService:
         
         # Debug the exact values sent (only on verbose)
         if speed_encoded > 0:
-             logger.debug(f"TX RSC: Speed={speed_mps:.2f}m/s Cad={run_cadence} Stride={stride_cm}cm Dist={dist_m}m")
+             logger.debug(f"TX RSC: Speed={speed_mps:.2f}m/s ({speed_mps/2.237:.2f} raw) Cad={run_cadence} Dist={dist_m}m")
              
         return packet
 
@@ -156,7 +147,7 @@ if BLE_AVAILABLE:
                         RSC_SERVICE_UUID,
                         RSC_FEATURE_UUID,
                         GATTCharacteristicProperties.read,
-                        bytearray([0x03, 0x00]), # Support Stride Length (Bit 0) and Total Distance (Bit 1)
+                        bytearray([0x02, 0x00]), # Support Total Distance (Bit 1) only
                         GATTAttributePermissions.readable
                     )
                     await self.server.add_new_characteristic(
